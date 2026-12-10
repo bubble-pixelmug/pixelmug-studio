@@ -108,6 +108,14 @@ test('forwards an MPY event from WebREPL to the Bot execution subscriber', () =>
     state: 'running', owners: new Map([['executor', owner]]) };
   assert.equal(manager.deviceEvent(job, 'BDB2|round|1|READY|0'), true);
   assert.deepEqual(manager.client(owner.key).events.map(event => event.value), ['BDB2|round|1|READY|0']);
+  assert.equal(manager.deviceEvent(job, 'INSTALL_ERROR:42', 'mpyVmError'), true);
+  const { method, value, terminal } = manager.client(owner.key).events.at(-1);
+  assert.deepEqual({ method, value, terminal }, { method: 'mpyVmError', value: 'INSTALL_ERROR:42', terminal: false });
   assert.equal(manager.deviceEvent(job, 'x'.repeat(513)), false);
-  assert.equal(manager.client(owner.key).events.length, 1);
+  assert.equal(manager.deviceEvent(job, 'bad', 'unexpectedMethod'), false);
+  assert.equal(manager.client(owner.key).events.length, 2);
+  manager.event(job, owner);
+  assert.equal(manager.client(owner.key).events.at(-1).value, 'MPS_IS_RUNNING');
+  manager.event({ ...job, state: 'failed', started: true }, owner);
+  assert.equal(manager.client(owner.key).events.at(-1).value, 'RUNNING_FAIL');
 });

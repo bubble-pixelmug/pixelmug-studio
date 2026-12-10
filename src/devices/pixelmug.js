@@ -42,7 +42,7 @@ export function createMpsHooks(chat, to, bound, slot, studioOptions = {}) {
       if (event.value) await this.processDeviceUpdate({
         id: "studio-" + event.launchId + "-" + event.seq, type: "rpc", method: "onReceive",
         extend: { chat, from: { id: route.deviceId }, to },
-        params: { mpyVmEvent: { value: event.value } },
+        params: { [event.method || "mpyVmEvent"]: { value: event.value } },
       });
     },
   };

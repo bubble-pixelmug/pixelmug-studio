@@ -14,7 +14,7 @@ export function createWebAppDeviceHook() {
       return studioLaunchMps({ ...route, contextId }, {
         onEvent: event => {
           if (event.value) app.emit("system.deviceEvent", { payload: {
-            device, events: [{ method: "mpyVmEvent", params: { value: event.value } }],
+            device, events: [{ method: event.method || "mpyVmEvent", params: { value: event.value } }],
             launchId: event.launchId, state: event.state, message: event.message,
           } });
           app.emit("studio.launch", { payload: { ...event, device } });

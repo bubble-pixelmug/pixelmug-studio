@@ -1,7 +1,7 @@
 import { readdir, readFile, lstat, realpath } from "node:fs/promises";
 import { join, basename, posix } from "node:path";
 import { createHash } from "node:crypto";
-export const RESERVED = new Set(["boot.py", "webrepl_cfg.py", "__studio_bootstrap__.py"]);
+export const RESERVED = new Set(["boot.py", "webrepl_cfg.py", "__studio_bootstrap__.py", "__studio_mpyvm_event__.py"]);
 export const CLEAN = `import os
 os.chdir("/")
 for protected in ("boot.py", "webrepl_cfg.py"):
@@ -59,11 +59,17 @@ export async function snapshotProject(project) {
 }
 export async function deploy(repl, snapshot, progress) {
   await repl.exec("exec(" + JSON.stringify(CLEAN) + ")");
-  const bootstrap = await readFile(new URL("./device-bootstrap.py", import.meta.url));
+  const [bootstrap, eventModule] = await Promise.all([
+    readFile(new URL("./device-bootstrap.py", import.meta.url)),
+    readFile(new URL("./device-mpyvm-event.py", import.meta.url)),
+  ]);
   for (const directory of snapshot.directories || []) {
     await repl.exec("import os; os.mkdir(" + JSON.stringify("/" + directory) + ")");
   }
-  const files = [...snapshot.files, { name: "__studio_bootstrap__.py", bytes: bootstrap }];
+  const files = [...snapshot.files,
+    { name: "__studio_bootstrap__.py", bytes: bootstrap },
+    { name: "__studio_mpyvm_event__.py", bytes: eventModule },
+  ];
   for (let index = 0; index < files.length; index++) {
     const { name, bytes } = files[index];
     const dir = posix.dirname("/" + name);

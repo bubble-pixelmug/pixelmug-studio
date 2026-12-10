@@ -6,10 +6,10 @@ import io
 
 def run(launch_id, nonce):
     prefix = "\x1eSTUDIO:" + nonce + ":"
-    def report_event(value):
+    def emit_event(method, value):
         if not isinstance(value, str) or not value or len(value) > 512:
             return False
-        print(prefix + json.dumps({"launchId": launch_id, "type": "mpyVmEvent", "value": value}))
+        print(prefix + json.dumps({"launchId": launch_id, "type": method, "value": value}))
         return True
     def state(value, message=""):
         print(prefix + json.dumps({"launchId": launch_id, "state": value, "message": message}))
@@ -24,11 +24,15 @@ def run(launch_id, nonce):
     for path in ("/", "/lib"):
         if path not in sys.path:
             sys.path.insert(0, path)
+    previous_event_module = sys.modules.get("mpyvm_event")
+    studio_event_module = None
     try:
+        import __studio_mpyvm_event__ as studio_event_module
+        studio_event_module._emit = emit_event
+        sys.modules["mpyvm_event"] = studio_event_module
         with open("/__main__.py", "r") as source:
             code = compile(source.read(), "/__main__.py", "exec")
-        namespace = {"__name__": "__main__", "__file__": "/__main__.py",
-                     "__studio_report_event__": report_event}
+        namespace = {"__name__": "__main__", "__file__": "/__main__.py"}
         state("running")
         exec(code, namespace, namespace)
         state("completed")
@@ -44,4 +48,11 @@ def run(launch_id, nonce):
     except BaseException as error:
         exception(error)
         state("failed", str(error))
+    finally:
+        if studio_event_module is not None:
+            studio_event_module._emit = None
+            if previous_event_module is None:
+                sys.modules.pop("mpyvm_event", None)
+            else:
+                sys.modules["mpyvm_event"] = previous_event_module
 

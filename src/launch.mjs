@@ -70,16 +70,16 @@ export class LaunchManager {
     this.push(owner.key, { type: "event", ownerId: owner.ownerId, launchId: job.id,
       device: job.device, state, value, message: job.error || "", terminal: terminal.has(state) });
   }
-  deviceEvent(job, value) {
+  deviceEvent(job, value, method = "mpyVmEvent") {
     if (job.session?.revoked) return false;
-    if (typeof value !== "string" || !value || Buffer.byteLength(value, "utf8") > 512) return false;
+    if (!["mpyVmEvent", "mpyVmError"].includes(method) || typeof value !== "string" || !value || Buffer.byteLength(value, "utf8") > 512) return false;
     const sent = new Set();
     for (const owner of job.owners.values()) {
       const key = owner.key + ":" + owner.ownerId;
       if (sent.has(key)) continue;
       sent.add(key);
       this.push(owner.key, { type: "event", ownerId: owner.ownerId, launchId: job.id,
-        device: job.device, state: job.state, value, message: "", terminal: false });
+        device: job.device, state: job.state, method, value, message: "", terminal: false });
     }
     this.log(job, "info", "Studio MPY event forwarded to " + sent.size + " subscriber(s): " + value, "studio");
     return true;
@@ -552,8 +552,8 @@ export class LaunchManager {
         try {
           const event = JSON.parse(value.slice(i + prefix.length));
           if (event.launchId !== job.id) return;
-          if (event.type === "mpyVmEvent") {
-            this.deviceEvent(job, event.value);
+          if (event.type === "mpyVmEvent" || event.type === "mpyVmError") {
+            this.deviceEvent(job, event.value, event.type);
             return;
           }
           if (event.type === "exception" && typeof event.message === "string") {

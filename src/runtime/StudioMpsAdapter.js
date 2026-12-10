@@ -9,7 +9,7 @@ export async function studioInstallMps(app, device, timeoutMillis = 20000) {
     onEvent: event => {
       app.emit?.('system.deviceEvent', { payload: {
         device,
-        events: event.value ? [{ method: 'mpyVmEvent', params: { value: event.value } }] : [],
+        events: event.value ? [{ method: event.method || 'mpyVmEvent', params: { value: event.value } }] : [],
         launchId: event.launchId,
         state: event.state,
         message: event.message,

@@ -51,6 +51,13 @@ WebREPL cleanup first verifies a separate probe command's `OK`, random marker, a
 
 Runtime logs are written to `debug/<runId>/` in the selected application directory. These generated directories are ignored by Git.
 
+MPY applications can call `mpyvm_event.report()` during Studio debugging and
+when installed as an MPS. Studio relays application events over the existing
+LAN WebREPL connection. `INFO` reaches the Bot and WebApp as `mpyVmEvent`, and
+`ERROR` as `mpyVmError`. A successful report means the local transport
+accepted the event. Studio emits the install and launch status events
+separately from application reports.
+
 ## Cloud deployment (MVP)
 
 Start the local deployment control service separately from Studio. Studio listens on `8787`; the deployment service should listen on `8788`:
