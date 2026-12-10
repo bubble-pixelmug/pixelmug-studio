@@ -6,7 +6,7 @@ const SECRET_KEY = /(?:token|password|passwd|secret|authorization|cookie|api[_-]
 export function redactText(value, secrets = []) {
   let text = String(value);
   for (const secret of secrets) {
-    if (typeof secret === "string" && secret.length >= 4) text = text.split(secret).join("[REDACTED]");
+    if (typeof secret === "string" && secret.length > 0) text = text.split(secret).join("[REDACTED]");
   }
   return text
     .replace(/(Bearer\s+)[^\s"',;]+/gi, "$1[REDACTED]")

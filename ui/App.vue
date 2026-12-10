@@ -10,6 +10,7 @@ import BotSlots from './components/BotSlots.vue';
 import { bindingsForDisplayedSlots } from '../src/slot-display.mjs';
 import BotPanel from './components/BotPanel.vue';
 import LogWorkspace from './components/LogWorkspace.vue';
+import ProjectEnvironment from './components/ProjectEnvironment.vue';
 import deviceIcon from './assets/device-icon.png';
 import { deviceIconFor } from './deviceIcon.js';
 import bubbleIcon from './assets/bubble-transparent.png';
@@ -291,9 +292,12 @@ function updateDeploymentSnapshot(deployment){
 }
 async function loadCurrentProjectForDeployment(){ if(!project.value) return notify(t('请先打开一个项目，再加载到服务器。'),true); await perform(async()=>{ deploymentProjectInfo.value=await api('deploy/project-info'); deploymentBotId.value=state.value?.runtimeConfig?.botId||''; deploymentMpsId.value=''; appendDeploymentLog(`${t('当前项目')}: ${deploymentProjectInfo.value.project_id}`); notify(t('当前项目已加载，请检查 Bot 和 MPS 信息后再部署。')); }); }
 async function uploadDeployment(deployment){
+   if (!project.value || (deployment.project_id && deployment.project_id !== project.value.name)) {
+     throw new Error(t('请先打开此部署对应的项目。'));
+   }
    appendDeploymentLog(t('正在打包并上传发布版本'));
    try{
-     const response=await fetch('/api/deploy/upload',{method:'POST',headers:{Authorization:'Bearer '+credential,'X-Deployment-Id':deployment.deployment_id,'X-Release-Id':'1.0.0','X-Mps-Id':deploymentMpsId.value.trim(),'X-Bot-Id':deploymentBotId.value}});
+     const response=await fetch('/api/deploy/upload',{method:'POST',headers:{Authorization:'Bearer '+credential,'X-Deployment-Id':deployment.deployment_id,'X-Release-Id':'1.0.0','X-Mps-Id':deploymentMpsId.value.trim(),'X-Bot-Id':deploymentBotId.value,'X-Project-Path':encodeURIComponent(project.value?.path || '')}});
      const result=await response.json(); updateDeploymentSnapshot(result); appendDeploymentLogs(result);
      if(!response.ok) throw new Error(`Studio ${response.status} /api/deploy/upload: ${result.error||t('发布版本上传失败')}`);
      appendDeploymentLog(t('发布版本已上传，容器正在运行'));
@@ -388,6 +392,11 @@ async function stopCloudDeployment(){ const deployment=selectedDeployment.value;
 async function retryCloudDeployment(){ const deployment=selectedDeployment.value; if(!deployment || deployment.status!=='unhealthy') return; await perform(async()=>{ const reset=await api('deploy/retry/'+deployment.deployment_id,{}); updateDeploymentSnapshot(reset); appendDeploymentLog(t('正在重试部署')); await uploadDeployment(reset); }); }
 
 const project = computed(()=>state.value?.project);
+async function updateProjectEnvironment(change) {
+  const projectPath = project.value.path;
+  const entries = await api('project/environment', { project: projectPath, ...change });
+  if (project.value?.path === projectPath) state.value = { ...state.value, projectEnvironment: entries };
+}
 function serverStatusFromDeployments(deployments, fallback='assigned'){ const active=(deployments||[]).filter(item=>item.status!=='stopped'); if(!active.length) return 'assigned'; if(active.some(item=>item.status==='deploying')) return 'deploying'; if(active.some(item=>item.status==='cleaning')) return 'cleaning'; if(active.some(item=>item.status==='unhealthy')) return 'unhealthy'; if(active.some(item=>item.status==='reserved')) return 'reserved'; return 'deployed'; }
 function projectLogText(deployment){ const remote=(deployment?.logs||[]).map(entry=>entry.message); const local=selectedDeploymentId.value===deployment?.deployment_id ? deploymentLog.value : []; return [...remote,...local].slice(-40).join('\n'); }
 const selectedDeploymentServer = computed(()=>deploymentServers.value.find(server=>server.id===selectedServerId.value)||byocCleanupServer.value||null);
@@ -708,6 +717,7 @@ onBeforeUnmount(()=>{ clearInterval(pollTimer); clearInterval(cooldownTimer); cl
               <label v-if="project?.webRoot">{{ t('WebApp 访问地址') }}<select id="webapp-host" :value="state?.webAppHostname" :disabled="working||state?.busy||active" @change="changeWebAppAddress"><option v-if="!state?.webAppAddresses?.some(item=>item.host===state?.webAppHostname)" :value="state?.webAppHostname" disabled>{{ state?.webAppHostname }}{{ t('（已不可用）') }}</option><option v-for="item in state?.webAppAddresses||[]" :key="item.host" :value="item.host">{{ item.label }}</option></select><small>{{ t('默认使用 .local 解析；也可选择与手机同一局域网的 IP。运行中需先停止智能体才能修改，本次 Studio 会话内保留。') }}</small></label>
               <label v-if="project?.mpy" class="check-option auto-run-option"><input id="auto-run-mpy" v-model="autoRunMpy" type="checkbox" :disabled="working||active"><span><strong>{{ t('启动后自动运行设备代码') }}</strong><small>{{ t('开启后，运行智能体时，Studio 会自动加载并运行 PixelMug 端代码。') }}</small></span></label>
             </div>
+            <ProjectEnvironment :key="project.path" :entries="state?.projectEnvironment" :disabled="working || state?.busy || !state?.user" :update="updateProjectEnvironment" />
           </details>
           <p class="project-requirements">{{ t('冒泡智能体应用至少应包含 bot/ 目录及智能体启动入口；还可包含 webapp/ 目录和 mpy/ 设备代码目录。包含设备代码时，请在 mpy/ 目录中使用 ') }}<code>__main__.py</code>{{ t(' 作为执行入口。') }}</p>
           <p class="subtle">{{ t('Studio 会通过 npm 安装 Bot 和 WebApp 依赖，但会跳过依赖的安装脚本（preinstall、install、postinstall）；需要这些脚本的原生模块可能无法使用。') }}</p>

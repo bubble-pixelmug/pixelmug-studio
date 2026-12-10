@@ -31,7 +31,7 @@ export async function startStudio(options = {}) {
   const runId = "run-" + new Date().toISOString().replace(/[:.]/g, "-") + "-" + randomBytes(3).toString("hex");
   const token = randomBytes(24).toString("hex");
   const studioToken = randomBytes(24).toString("hex");
-  const secrets = [token, studioToken, options.botToken, process.env.BOT_TOKEN].filter(Boolean);
+  const secrets = [token, studioToken, options.botToken, process.env.BOT_TOKEN, ...(options.secrets || [])].filter(Boolean);
   const debugDir = join(project, "debug", runId);
   mkdirSync(debugDir, { recursive: true });
   await prepareProjectDependencies(project, webRoot);
@@ -64,7 +64,9 @@ export async function startStudio(options = {}) {
       if (seen.has(key)) continue;
       // Redact again at the persistence boundary; do not trust custom clients.
       const safe = serializeStudioValue(r, secrets);
-      const record = { ...safe, cursor: cursor + 1, receivedAt: new Date().toISOString() };
+      const { schemaVersion, runId, source, clientId, seq, level } = r;
+      const record = { ...safe, schemaVersion, runId, source, clientId, seq, level, message: redactText(r.message, secrets).slice(0, 4000),
+        cursor: cursor + 1, receivedAt: new Date().toISOString() };
       appendFileSync(recordsFile, JSON.stringify(record) + "\n");
       appendFileSync(textFile, "[" + record.receivedAt + "][" + r.source + "][" + r.level + "][" +
         r.clientId + ":" + r.seq + "] " + redactText(r.message, secrets) + "\n");
@@ -269,8 +271,8 @@ export async function startStudio(options = {}) {
       child = fork(fileURLToPath(launcher), [], {
         cwd: project, silent: true,
         execArgv: ["--import", new URL("./runtime/studio-preload.js", import.meta.url).href],
-        env: { ...process.env, NODE_PATH: [studioNodeModules, process.env.NODE_PATH].filter(Boolean).join(delimiter), PIXELMUG_APP_ENTRY: resolve(project, options.bot), PIXELMUG_WEBAPP_ROOT: webRoot || '', SERVE_WEBAPP: 'false', ...(options.botToken ? { BOT_TOKEN: options.botToken } : {}), ...(options.botApiBaseUrl ? { BOT_API_BASE_URL: options.botApiBaseUrl } : {}), STUDIO_MPS_ID: options.mpsId || 'local-debug', STUDIO_MPS_VERSION: options.mpsVersion || 'local', STUDIO_WEBAPP_URL: webAppUrl || "", STUDIO_BOT_PUBLIC_BASE_URL: botPublicBaseUrl,
-          PIXELMUG_STUDIO_DEBUG: JSON.stringify({ enabled: true, runId, buildId: options.buildId || null, transport: "ipc", token }) },
+        env: { ...process.env, ...options.environment, NODE_PATH: [studioNodeModules, process.env.NODE_PATH].filter(Boolean).join(delimiter), PIXELMUG_APP_ENTRY: resolve(project, options.bot), PIXELMUG_WEBAPP_ROOT: webRoot || '', SERVE_WEBAPP: 'false', ...(options.botToken ? { BOT_TOKEN: options.botToken } : {}), ...(options.botApiBaseUrl ? { BOT_API_BASE_URL: options.botApiBaseUrl } : {}), STUDIO_MPS_ID: options.mpsId || 'local-debug', STUDIO_MPS_VERSION: options.mpsVersion || 'local', STUDIO_WEBAPP_URL: webAppUrl || "", STUDIO_BOT_PUBLIC_BASE_URL: botPublicBaseUrl,
+          PIXELMUG_STUDIO_DEBUG: JSON.stringify({ enabled: true, runId, buildId: options.buildId || null, transport: "ipc", token, secrets: options.secrets }) },
       });
       captureStream(child.stdout, "stdout");
       captureStream(child.stderr, "stderr");

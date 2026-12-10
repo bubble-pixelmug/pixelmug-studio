@@ -15,6 +15,8 @@ import { createMpsArchive } from './mps-package.mjs';
 import { uploadMpsPackage } from './mps-upload.mjs';
 import { prepareProjectDependencies } from './project-dependencies.mjs';
 import { displayBotSlots } from './slot-display.mjs';
+import { ProjectEnvironment } from './project-environment.mjs';
+import { redactText } from './runtime/StudioDebug.js';
 
 const DEFAULT_CREATOR_API_URL = 'https://us-connector.jeejio.com';
 const DEFAULT_BOT_API_URL = 'https://us.jeejio.com/im';
@@ -53,6 +55,7 @@ export async function startWorkbench(options = {}) {
     hostname: webAppHostname, mdns: options.mdns !== false, mdnsPort: options.mdnsPort ?? 5353 });
   let run = null, project = null, busy = false, stopped = false;
   let runtimeConfig = {};
+  const projectEnvironment = new ProjectEnvironment();
   let fileQueue = Promise.resolve();
   let deviceRefresh;
   let slotState = { list: [], loading: false, error: '', updatedAt: null };
@@ -135,6 +138,8 @@ export async function startWorkbench(options = {}) {
       botPublicBaseUrl: gateway.botPublicBaseUrl(webAppHostname),
       captureProcessLogs: true,
       botToken, botApiBaseUrl: botApiBaseUrl || process.env.BOT_API_BASE_URL,
+      environment: projectEnvironment.values(root),
+      secrets: projectEnvironment.secretValues(root),
       launchOptions: { authorizeDevice: function (ref, options) { return this.authorizeBoundDevice(ref, options); }, requireTestChat:true,studioUserId:creator.session.id,
         prepareOnBinding: selectedProject.mpy, autoRunOnBinding: autoRunMpy },
     });
@@ -147,6 +152,13 @@ export async function startWorkbench(options = {}) {
   function reply(res, code, value, type = 'application/json; charset=utf-8') {
     res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "default-src 'self'; style-src 'self' 'nonce-" + credential + "'; script-src 'self'; connect-src 'self'; img-src 'self' data: https:; frame-src " + docsUrl.origin + "; frame-ancestors 'none'" });
     res.end(type.startsWith('application/json') ? JSON.stringify(value) : value);
+  }
+  function redactDeployment(value, secrets = projectEnvironment.secrets) {
+    if (Array.isArray(value)) return value.map(item => redactDeployment(item, secrets));
+    if (!value || typeof value !== 'object') return value;
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [
+      key, typeof item === 'string' && ['message', 'error'].includes(key) ? redactText(item, secrets) : redactDeployment(item, secrets),
+    ]));
   }
   async function bodyOf(req, limit = 16384) {
     if (!String(req.headers['content-type']).startsWith('application/json')) throw new Error('JSON required');
@@ -167,7 +179,7 @@ export async function startWorkbench(options = {}) {
     const text = await response.text();
     let value; try { value = JSON.parse(text || '{}'); } catch { throw new Error(`Deployment service returned invalid JSON (${response.status})`); }
     if (!response.ok) throw new Error(`Deployment service ${response.status} at ${path}: ${value.error?.message || value.error || text || 'request failed'}`);
-    return value;
+    return redactDeployment(value);
   }
   const server = createServer(async (req, res) => {
     try {
@@ -182,6 +194,7 @@ export async function startWorkbench(options = {}) {
           botSlots: creator.session ? visibleSlots() : { list: [], loading: false, error: '', updatedAt: null },
           project, runtimeConfig: { botApiBaseUrl: runtimeConfig.botApiBaseUrl || '', autoRunMpy: runtimeConfig.autoRunMpy === true, botId: runtimeConfig.botId || '', hasBotToken: Boolean(creator.botTokens.get(runtimeConfig.botId)) }, webAppHostname, webAppAddresses: addressChoices(), webAppPort: gateway.port, docsUrl: docsUrl.href, busy,
           run: run ? { runId: run.runId, webAppUrl: run.webAppUrl, debugDir: run.debugDir } : null,
+          projectEnvironment: creator.session ? projectEnvironment.entries(project?.path) : [],
           events: await events(url.searchParams.get('runId') === run?.runId ? url.searchParams.get('after') : 0),
         });
         if (req.method === 'GET' && url.pathname === '/api/directories') {
@@ -241,21 +254,31 @@ export async function startWorkbench(options = {}) {
         }
         if (req.method === 'POST' && url.pathname === '/api/deploy/upload') {
           if (!project) throw new Error('Please open a project first');
+          const releaseProject = project;
+          if (req.headers['x-project-path'] && decodeURIComponent(req.headers['x-project-path']) !== releaseProject.path) {
+            throw new Error('当前应用已变化，请刷新后重试');
+          }
+          const environment = projectEnvironment.values(releaseProject.path);
+          const botApiBaseUrl = runtimeConfig.botApiBaseUrl || DEFAULT_BOT_API_URL;
           const deploymentId = String(req.headers['x-deployment-id'] || '');
           const releaseId = String(req.headers['x-release-id'] || '1.0.0');
           const mpsId = String(req.headers['x-mps-id'] || '').trim();
-          if (!deploymentId || (project.mpy && !mpsId)) throw new Error('Deployment ID and MPS ID are required');
-          const metadata = project.mpy ? await readMpsMetadata(project.path) : null;
+          if (!deploymentId || (releaseProject.mpy && !mpsId)) throw new Error('Deployment ID and MPS ID are required');
+          const metadata = releaseProject.mpy ? await readMpsMetadata(releaseProject.path) : null;
           const botId = String(req.headers['x-bot-id'] || runtimeConfig.botId || '');
           const botToken = creator.getBotToken(botId);
           if (!botToken) throw new Error('Set the selected Bot token before uploading');
           // Deployment archives must contain the same deterministic lock files
           // used by the local Studio agent. Generate them automatically when
           // a clean project does not have them yet.
-          await prepareProjectDependencies(project.path, project.webRoot ? join(project.path, project.webRoot) : '');
-          const archive = await createProjectArchive({ projectPath: project.path, projectId: project.name, releaseId });
+          await prepareProjectDependencies(releaseProject.path, releaseProject.webRoot ? join(releaseProject.path, releaseProject.webRoot) : '');
+          const archive = await createProjectArchive({ projectPath: releaseProject.path, projectId: releaseProject.name, releaseId });
           try {
-            const headers = { 'content-type': 'application/gzip', 'x-release-id': releaseId, 'x-environment-json': JSON.stringify({ BOT_TOKEN: botToken, BOT_API_BASE_URL: runtimeConfig.botApiBaseUrl || DEFAULT_BOT_API_URL }) };
+            const releaseEnvironment = { ...environment, BOT_TOKEN: botToken, BOT_API_BASE_URL: botApiBaseUrl };
+            // Encode Unicode values as JSON escapes for the HTTP header.
+            const encodedEnvironment = JSON.stringify(releaseEnvironment).replace(/[^\x00-\x7f]/g,
+              character => '\\u' + character.charCodeAt(0).toString(16).padStart(4, '0'));
+            const headers = { 'content-type': 'application/gzip', 'x-release-id': releaseId, 'x-environment-json': encodedEnvironment };
             const releaseUrl = deploymentServiceUrl + `/api/cloud/deployments/${encodeURIComponent(deploymentId)}/releases`;
             let response;
             try {
@@ -266,7 +289,7 @@ export async function startWorkbench(options = {}) {
             }
             const text = await response.text(); let value; try { value = JSON.parse(text || '{}'); } catch { throw new Error(`Deployment service returned invalid JSON (${response.status})`); }
             if (!response.ok) throw new Error(`Deployment service ${response.status} at /api/cloud/deployments/:id/releases: ${value.error?.message || value.error || text || 'release upload failed'}`);
-            return reply(res, 200, { ...value, mpy: metadata });
+            return reply(res, 200, { ...redactDeployment(value), mpy: metadata });
           } finally { await archive.cleanup(); }
         }
         const deployMatch = url.pathname.match(/^\/api\/deploy\/(status|stop|retry)\/([^/]+)$/);
@@ -310,7 +333,7 @@ export async function startWorkbench(options = {}) {
           switch (url.pathname) {
             case '/api/auth/code': await creator.sendCode(body); break;
             case '/api/auth/login':
-              if (!creator.session) { await stopRun(); runtimeConfig = {}; }
+              if (!creator.session) { await stopRun(); runtimeConfig = {}; projectEnvironment.clear(); }
               result = await creator.login(body); break;
             case '/api/bots/refresh': result = await creator.refreshBots(); break;
             case '/api/mps/refresh': result = await creator.refreshMps(); break;
@@ -324,7 +347,14 @@ export async function startWorkbench(options = {}) {
               runtimeConfig = { ...runtimeConfig, botId, botToken: undefined };
               break;
             }
-            case '/api/auth/logout': await stopRun(); runtimeConfig = {}; await creator.logout(); break;
+            case '/api/auth/logout': await stopRun(); runtimeConfig = {}; projectEnvironment.clear(); await creator.logout(); break;
+            case '/api/project/environment': {
+              if (!creator.session || !project) throw new Error('请先登录并选择应用');
+              if (body.project !== project.path) throw new Error('当前应用已变化，请刷新后重试');
+              projectEnvironment.update(project.path, body);
+              result = projectEnvironment.entries(project.path);
+              break;
+            }
             case '/api/project/open': {
               const next = await inspect(String(body.path || ''));
               if (!body.path) throw new Error('请选择项目目录');
@@ -388,7 +418,7 @@ export async function startWorkbench(options = {}) {
     } catch (error) {
       const message = String(error.message || '操作失败');
       let safe = message;
-      for (const secret of [creator.session?.token, runtimeConfig.botToken, ...creator.botTokens.values()]) {
+      for (const secret of [creator.session?.token, runtimeConfig.botToken, ...creator.botTokens.values(), ...projectEnvironment.secrets]) {
         if (secret) safe = safe.replaceAll(secret, '[REDACTED]');
       }
       if (!res.headersSent) reply(res, 400, { error: safe }); else res.destroy();
