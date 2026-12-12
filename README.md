@@ -79,6 +79,7 @@ Open **Deploy application**, click **Apply server**, select an idle server, clic
 ## Documentation
 
 Read the developer documentation at [PixelMug Docs](https://bubble-pixelmug.github.io/pixelmug-docs/en/).
+See the [changelog](CHANGELOG.md) for what changed in each Studio release.
 
 ## Development
 
